@@ -30,7 +30,11 @@
   .gone{color:#999;background:#f6f6f6;text-decoration:line-through}
   .time{color:#777;font-weight:600;margin-right:8px}
   .small{color:#666;font-size:13px;margin-top:4px}
-  #msg{position:sticky;top:0;background:#fff3cd;padding:10px;display:none}
+  .chips{position:sticky;top:0;background:#fff;z-index:1;padding:8px 12px;border-bottom:2px solid #10233f;max-height:30vh;overflow:auto}
+  .chip{display:inline-block;padding:8px 12px;margin:3px;border-radius:20px;background:#e8edf5;border:2px solid #6d86aa;cursor:grab;user-select:none}
+  .chip.on{background:#10233f;color:#fff}
+  .open.over{outline:3px dashed #2e7d32}
+  #msg{position:sticky;top:0;z-index:2;background:#fff3cd;padding:10px;display:none}
 </style>
 </head>
 <body>
@@ -39,7 +43,7 @@
 <div id="msg"></div>
 <div id="app"></div>
 <script>
-var data, view = 'driver', me = '', week = 0, editing = '';
+var data, view = 'driver', me = '', week = 0, editing = '', chosen = '';
 try { me = localStorage.getItem('me') || ''; } catch (e) {}
 var app = document.getElementById('app'), msg = document.getElementById('msg'), nav = document.getElementById('nav');
 
@@ -98,7 +102,7 @@ function render() {
     var pick = select(top, 'Who are you?', me);
     pick.onchange = function () { me = pick.value; try { localStorage.setItem('me', me); } catch (e) {} render(); };
     if (!data.drivers.some(function (d) { return d.id === me && d.active === 'yes'; })) return;
-  } else plannerForm(top);
+  } else { plannerForm(top); chips(); }
   btn(top, 'Refresh', function () { load(); }, 'alt');
 
   var bar = add(app, el('div', 'bar'));
@@ -169,6 +173,28 @@ function plannerForm(top) {
   btn(top, 'Add shift', function () { act('addShift', [start.value, note.value, who.value, count.value]); });
 }
 
+function chips() {
+  var box = add(app, el('div', 'chips'));
+  add(box, el('div', 'small', 'Drag a name onto an open slot, or tap a name and then the slot.'));
+  data.drivers.filter(function (d) { return d.active === 'yes'; }).forEach(function (d) {
+    var c = add(box, el('span', 'chip' + (chosen === d.id ? ' on' : ''), d.name));
+    c.draggable = true;
+    c.ondragstart = function (e) { e.dataTransfer.setData('text', d.id); };
+    c.onclick = function () { chosen = chosen === d.id ? '' : d.id; render(); };
+  });
+}
+function dropTarget(c, shiftId) {
+  function put(id) { chosen = ''; act('allocate', [shiftId, id]); }
+  c.ondragover = function (e) { e.preventDefault(); c.classList.add('over'); };
+  c.ondragleave = function () { c.classList.remove('over'); };
+  c.ondrop = function (e) {
+    e.preventDefault(); c.classList.remove('over');
+    var id = e.dataTransfer.getData('text');
+    if (driverName(id)) put(id);
+  };
+  if (chosen) btn(c, 'Put ' + driverName(chosen) + ' here', function () { put(chosen); }, 'go');
+}
+
 function plannerDay(cards, date) {
   var list = shiftsOn(date);
   list.forEach(function (s) {
@@ -176,7 +202,9 @@ function plannerDay(cards, date) {
     var cls = s.status === 'open' ? 'open' : s.status === 'cancelled' ? 'gone' : 'shift';
     var c = card(cards, cls, s.start.slice(11), (s.status === 'cancelled' ? (driverName(s.driverId) || 'Open shift') + ' · cancelled' : label) + (s.note ? ' · ' + s.note : '') + ' ');
     if (s.end) add(c, el('div', 'small', hours(s)));
-    if (s.status !== 'cancelled' && s.status !== 'completed') btn(c, 'Cancel', function () { if (confirm('Cancel this shift?')) act('cancelShift', [s.id]); }, 'alt');
+    if (s.status === 'open') dropTarget(c, s.id);
+    if (s.status === 'sent' || s.status === 'confirmed') btn(c, 'Remove driver', function () { act('unassign', [s.id]); });
+    if (s.status !== 'cancelled' && s.status !== 'completed') btn(c, 'Delete shift', function () { if (confirm('Delete this shift?')) act('cancelShift', [s.id]); }, 'alt');
   });
   var free = data.drivers.filter(function (d) { var a = availOf(d.id, date); return d.active === 'yes' && a && a.state === 'yes'; })
     .map(function (d) { var a = availOf(d.id, date); return d.name + (a.notBefore ? ' (from ' + a.notBefore + ')' : ''); });

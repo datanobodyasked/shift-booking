@@ -62,6 +62,16 @@ function shift_(id) {
   if (!s) throw new Error('Shift not found.');
   return s;
 }
+/** A driver cannot hold two shifts whose 12h (or actual) times overlap. */
+function checkFree_(driverId, start) {
+  var from = time_(start), slot = GUARANTEED_HOURS * 3600000;
+  var clash = rows_('Shifts').filter(function (s) {
+    if (s.driverId !== driverId || ['sent', 'confirmed', 'completed'].indexOf(s.status) < 0) return false;
+    var a = time_(s.start), b = s.end ? time_(s.end) : a + slot;
+    return from < b && from + slot > a;
+  })[0];
+  if (clash) throw new Error('This driver already has a shift at ' + clash.start.replace('T', ' ') + '.');
+}
 function mail_(to, subject) {
   try { MailApp.sendEmail(to, subject, subject + '\n\n' + ScriptApp.getService().getUrl()); }
   catch (e) { log_('email failed', e.message); }
@@ -94,6 +104,7 @@ function bookShift(id, driverId) {
   return locked_(function () {
     var s = shift_(id);
     if (s.status !== 'open') throw new Error('Sorry, someone else got this shift first.');
+    checkFree_(d.id, s.start);
     s.driverId = d.id; s.status = 'confirmed';
     write_('Shifts', s._row, s);
     log_('booked', id + ' ' + d.name);
@@ -134,6 +145,7 @@ function addShift(start, note, driverId, count) {
   var d = driverId ? driver_(driverId) : null;
   var n = d ? 1 : Math.min(Math.max(parseInt(count, 10) || 1, 1), 20);
   locked_(function () {
+    if (d) checkFree_(d.id, start);
     for (var i = 0; i < n; i++) {
       add_('Shifts', { id: newId_(), driverId: d ? d.id : '', start: start, status: d ? 'sent' : 'open',
         note: String(note || '').slice(0, 200) });
@@ -141,6 +153,31 @@ function addShift(start, note, driverId, count) {
     log_('added', n + ' x ' + start + (d ? ' for ' + d.name : ' open'));
   });
   if (d && d.email) mail_(d.email, 'New shift: ' + start.replace('T', ' '));
+}
+/** Put a driver into an open slot. */
+function allocate(id, driverId) {
+  var d = driver_(driverId), start;
+  locked_(function () {
+    var s = shift_(id);
+    if (s.status !== 'open') throw new Error('This slot is no longer open.');
+    checkFree_(d.id, s.start);
+    s.driverId = d.id; s.status = 'sent'; start = s.start;
+    write_('Shifts', s._row, s);
+    log_('allocated', id + ' ' + d.name);
+  });
+  if (d.email) mail_(d.email, 'New shift: ' + start.replace('T', ' '));
+}
+/** Empty the slot but keep the shift. */
+function unassign(id) {
+  return locked_(function () {
+    var s = shift_(id);
+    if (s.status !== 'sent' && s.status !== 'confirmed') throw new Error('Nothing to empty.');
+    var d = rows_('Drivers').filter(function (x) { return x.id === s.driverId; })[0];
+    s.driverId = ''; s.status = 'open';
+    write_('Shifts', s._row, s);
+    log_('unassigned', id);
+    if (d && d.email) mail_(d.email, 'You were removed from the shift: ' + s.start.replace('T', ' '));
+  });
 }
 function cancelShift(id) {
   return locked_(function () {
