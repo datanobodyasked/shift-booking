@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Shift booking - demo</title>
+<p>Loading demo...</p>
+<script>
+// GitHub Pages demo: runs the real app/ files with a fake in-browser Google backend.
+Promise.all(['app/Index.html', 'app/Code.gs', 'demo.js'].map(function (f) {
+  return fetch(f, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error(f); return r.text(); });
+})).then(function (t) {
+  var scripts = '<script>' + t[1] + '\n' + t[2] + '<\/script>';
+  document.open();
+  document.write(t[0].replace('<head>', function () { return '<head>' + scripts; }));
+  document.close();
+}).catch(function (e) { document.body.textContent = 'Could not load ' + e.message; });
+</script>

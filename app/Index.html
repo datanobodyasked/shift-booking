@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  *{box-sizing:border-box}
+  body{font-family:Roboto,system-ui,Arial,sans-serif;margin:0 auto;max-width:640px;color:#222;background:#fff}
+  header{background:#10233f;color:#fff;padding:16px;font-size:22px;display:flex;justify-content:space-between;align-items:center}
+  nav{display:flex;border-bottom:1px solid #ddd}
+  nav button{flex:1;background:#fff;color:#444;border:0;border-bottom:4px solid transparent;padding:12px;border-radius:0}
+  nav button.on{border-color:#d98a2b;color:#10233f;font-weight:600}
+  button,input,select{font-size:16px;padding:9px;border-radius:6px;border:1px solid #bbc3cc;margin:2px 0;max-width:100%}
+  button{background:#10233f;color:#fff;border:0}
+  button.alt{background:#777f8a}
+  button.go{background:#2e7d32}
+  .bar{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #ddd}
+  .bar button{background:none;color:#3b6ea5;font-size:18px}
+  .pad{padding:10px 12px;border-bottom:1px solid #ddd}
+  .day{display:flex;border-bottom:1px solid #e3e3e3;padding:10px 8px}
+  .day.today{background:#fffce8}
+  .date{width:64px;text-align:center;flex:none;color:#555}
+  .date b{display:block;font-size:30px;color:#111}
+  .cards{flex:1;min-width:0}
+  .card{border-radius:8px;padding:12px;margin-bottom:6px}
+  .shift{background:#e6f2f4}
+  .open{background:#eef7e9;border:1px solid #7cb56b}
+  .avail{border:1px solid #6d86aa;border-left:6px solid #6d86aa}
+  .off{border:1px solid #e9a3a3;border-left:6px solid #e9a3a3}
+  .none{border:1px solid #d5d5d5;background:#f1f1f1}
+  .gone{color:#999;background:#f6f6f6;text-decoration:line-through}
+  .time{color:#777;font-weight:600;margin-right:8px}
+  .small{color:#666;font-size:13px;margin-top:4px}
+  #msg{position:sticky;top:0;background:#fff3cd;padding:10px;display:none}
+</style>
+</head>
+<body>
+<header><span>Work calendar</span><span id="who" style="font-size:14px"></span></header>
+<nav id="nav"></nav>
+<div id="msg"></div>
+<div id="app"></div>
+<script>
+var data, view = 'driver', me = '', week = 0, editing = '';
+try { me = localStorage.getItem('me') || ''; } catch (e) {}
+var app = document.getElementById('app'), msg = document.getElementById('msg'), nav = document.getElementById('nav');
+
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+function add(parent, child) { parent.appendChild(child); return child; }
+function btn(parent, text, fn, cls) { var b = add(parent, el('button', cls, text)); b.onclick = fn; add(parent, document.createTextNode(' ')); return b; }
+function input(parent, type, value, hint) { var i = add(parent, el('input')); i.type = type; i.value = value || ''; if (hint) i.placeholder = hint; add(parent, document.createTextNode(' ')); return i; }
+function select(parent, first, value) {
+  var s = add(parent, el('select'));
+  [{ id: '', name: first }].concat(data.drivers.filter(function (d) { return d.active === 'yes'; })).forEach(function (d) {
+    var o = add(s, el('option', '', d.name)); o.value = d.id;
+  });
+  s.value = value || ''; add(parent, document.createTextNode(' ')); return s;
+}
+function say(t) { msg.textContent = t; msg.style.display = t ? 'block' : 'none'; }
+function call(name, args, done) {
+  say('Working...');
+  var r = google.script.run.withSuccessHandler(function (x) { say(''); done(x); })
+    .withFailureHandler(function (e) { load(e.message.replace('Error: ', '')); });
+  r[name].apply(r, args);
+}
+function load(note) { call('getData', [], function (d) { data = d; render(); say(note || ''); }); }
+function act(name, args) { editing = ''; call(name, args, function () { load(); }); }
+
+function iso(d) { return d.toISOString().slice(0, 10); }
+function days() {
+  var d = new Date(data.today + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7 + week * 7);
+  var out = [];
+  for (var i = 0; i < 7; i++) { out.push(new Date(d)); d.setUTCDate(d.getUTCDate() + 1); }
+  return out;
+}
+function driverName(id) { var d = data.drivers.filter(function (x) { return x.id === id; })[0]; return d ? d.name : ''; }
+function shiftsOn(date) {
+  return data.shifts.filter(function (s) { return s.start.slice(0, 10) === date; })
+    .sort(function (a, b) { return a.start > b.start ? 1 : -1; });
+}
+function availOf(id, date) { return data.availability.filter(function (a) { return a.driverId === id && a.date === date; })[0]; }
+function card(parent, cls, time, text) {
+  var c = add(parent, el('div', 'card ' + cls));
+  if (time) add(c, el('span', 'time', time));
+  add(c, el('span', '', text));
+  return c;
+}
+function hours(s) { return 'Finished ' + s.end.replace('T', ' ') + ' · paid ' + s.paidHours + 'h (extra ' + s.extraHours + 'h) · rest ' + s.restHours + 'h'; }
+
+function render() {
+  nav.textContent = ''; app.textContent = '';
+  [['driver', 'Driver'], ['planner', 'Planner'], ['drivers', 'Drivers']].forEach(function (v) {
+    btn(nav, v[1], function () { view = v[0]; editing = ''; render(); }, view === v[0] ? 'on' : '');
+  });
+  document.getElementById('who').textContent = view === 'driver' ? driverName(me) : '';
+  if (view === 'drivers') return driversView();
+  var top = add(app, el('div', 'pad'));
+  if (view === 'driver') {
+    var pick = select(top, 'Who are you?', me);
+    pick.onchange = function () { me = pick.value; try { localStorage.setItem('me', me); } catch (e) {} render(); };
+    if (!data.drivers.some(function (d) { return d.id === me && d.active === 'yes'; })) return;
+  } else plannerForm(top);
+  btn(top, 'Refresh', function () { load(); }, 'alt');
+
+  var bar = add(app, el('div', 'bar'));
+  btn(bar, '‹', function () { week--; render(); });
+  btn(bar, week ? 'Go to current week' : 'This week', function () { week = 0; render(); });
+  btn(bar, '›', function () { week++; render(); });
+
+  days().forEach(function (d) {
+    var date = iso(d), row = add(app, el('div', 'day' + (date === data.today ? ' today' : '')));
+    var left = add(row, el('div', 'date', d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })));
+    add(left, el('b', '', String(d.getUTCDate())));
+    add(left, el('span', '', d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })));
+    var cards = add(row, el('div', 'cards'));
+    if (view === 'driver') driverDay(cards, date); else plannerDay(cards, date);
+  });
+}
+
+function driverDay(cards, date) {
+  var booked = false;
+  shiftsOn(date).forEach(function (s) {
+    var time = s.start.slice(11);
+    if (s.status === 'open') {
+      var o = card(cards, 'open', time, 'Open shift' + (s.note ? ' · ' + s.note : '') + ' ');
+      btn(o, 'Book it', function () { act('bookShift', [s.id, me]); }, 'go');
+      return;
+    }
+    if (s.driverId !== me || s.status === 'cancelled') return;
+    booked = true;
+    var c = card(cards, 'shift', time, (s.status === 'sent' ? 'Please confirm' : s.status === 'confirmed' ? 'Booked' : 'Completed') + (s.note ? ' · ' + s.note : ''));
+    var f = add(c, el('div'));
+    if (s.status === 'sent') {
+      btn(f, 'Confirm', function () { act('respond', [s.id, me, true]); }, 'go');
+      btn(f, 'Decline', function () { act('respond', [s.id, me, false]); }, 'alt');
+    } else if (editing === s.id) {
+      add(f, el('div', 'small', 'Finished at'));
+      var end = input(f, 'datetime-local', s.end);
+      add(f, el('div', 'small', 'Actual rest before this shift (hours)'));
+      var rest = input(f, 'number', s.restHours); rest.min = '0'; rest.step = '0.25';
+      btn(f, 'Save', function () { act('finishShift', [s.id, me, end.value, rest.value]); });
+    } else {
+      if (s.end) add(f, el('div', 'small', hours(s)));
+      btn(f, s.end ? 'Correct' : 'Enter finish time', function () { editing = s.id; render(); });
+    }
+  });
+  var a = availOf(me, date);
+  if (booked && editing !== date) return;
+  var cls = !a ? 'none' : a.state === 'yes' ? 'avail' : 'off';
+  var text = !a ? 'Availability not set' : a.state === 'no' ? 'Unavailable' : a.notBefore ? 'Available from ' + a.notBefore : 'Available all day';
+  var box = card(cards, cls, '', text + ' ');
+  if (editing === date) {
+    var p = add(box, el('div'));
+    btn(p, 'All day', function () { act('setAvailability', [me, date, 'yes', '']); });
+    btn(p, 'Unavailable', function () { act('setAvailability', [me, date, 'no', '']); }, 'alt');
+    btn(p, 'Clear', function () { act('setAvailability', [me, date, '', '']); }, 'alt');
+    add(p, el('div', 'small', 'Or not before:'));
+    var from = input(p, 'time', a && a.notBefore);
+    btn(p, 'Save', function () { if (from.value) act('setAvailability', [me, date, 'yes', from.value]); });
+  } else btn(box, a ? 'Edit' : 'Set', function () { editing = date; render(); }, 'alt');
+}
+
+function plannerForm(top) {
+  var start = input(top, 'datetime-local');
+  var who = select(top, 'Open: first come, first served', '');
+  var count = input(top, 'number', '1'); count.min = '1'; count.max = '20'; count.style.width = '70px'; count.title = 'How many open shifts';
+  var note = input(top, 'text', '', 'Note, e.g. airport');
+  add(top, el('div', 'small', 'The number applies to open shifts only.'));
+  who.onchange = function () { count.disabled = !!who.value; };
+  btn(top, 'Add shift', function () { act('addShift', [start.value, note.value, who.value, count.value]); });
+}
+
+function plannerDay(cards, date) {
+  var list = shiftsOn(date);
+  list.forEach(function (s) {
+    var label = s.status === 'open' ? 'OPEN, waiting for a driver' : driverName(s.driverId) + ' · ' + s.status;
+    var cls = s.status === 'open' ? 'open' : s.status === 'cancelled' ? 'gone' : 'shift';
+    var c = card(cards, cls, s.start.slice(11), (s.status === 'cancelled' ? (driverName(s.driverId) || 'Open shift') + ' · cancelled' : label) + (s.note ? ' · ' + s.note : '') + ' ');
+    if (s.end) add(c, el('div', 'small', hours(s)));
+    if (s.status !== 'cancelled' && s.status !== 'completed') btn(c, 'Cancel', function () { if (confirm('Cancel this shift?')) act('cancelShift', [s.id]); }, 'alt');
+  });
+  var free = data.drivers.filter(function (d) { var a = availOf(d.id, date); return d.active === 'yes' && a && a.state === 'yes'; })
+    .map(function (d) { var a = availOf(d.id, date); return d.name + (a.notBefore ? ' (from ' + a.notBefore + ')' : ''); });
+  if (free.length) add(cards, el('div', 'small', 'Available: ' + free.join(', ')));
+  if (!list.length && !free.length) card(cards, 'none', '', 'No shifts');
+}
+
+function driversView() {
+  var top = add(app, el('div', 'pad'));
+  var name = input(top, 'text', '', 'Name'), email = input(top, 'email', '', 'Email (optional)');
+  btn(top, 'Add driver', function () { act('addDriver', [name.value, email.value]); });
+  data.drivers.filter(function (d) { return d.active === 'yes'; }).forEach(function (d) {
+    var r = add(app, el('div', 'pad', d.name + ' '));
+    btn(r, 'Remove', function () { if (confirm('Remove ' + d.name + '? History stays.')) act('removeDriver', [d.id]); }, 'alt');
+  });
+}
+
+load();
+</script>
+</body>
+</html>
