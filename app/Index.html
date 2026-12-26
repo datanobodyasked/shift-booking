@@ -48,9 +48,12 @@
   .card.sent{background:#ffe9a8;border:2px solid #c99700}
   .card.booked{background:#cfead0;border:2px solid #2e7d32}
   .card.done{background:#dde3ea;border:2px solid #8392a5}
+  .day.over{outline:3px dashed #10233f;outline-offset:-3px}
   .open.over{outline:3px dashed #10233f}
   .legend{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;font-size:12px}
   .legend .card{padding:2px 8px;border-radius:4px;margin:0}
+  .box{display:inline-block;width:28px;height:28px;line-height:26px;text-align:center;margin:4px 4px 4px 0;border:1px solid #ccc;color:#999;border-radius:3px}
+  .box.worked{border-color:#2e7d32;background:#dcf0dc;color:#2e7d32;font-weight:600}
   #msg{position:sticky;top:0;z-index:2;background:#fff3cd;padding:10px;display:none}
 </style>
 </head>
@@ -60,7 +63,7 @@
 <div id="msg"></div>
 <div id="app"></div>
 <script>
-var data, view = 'driver', me = '', week = 0, editing = '', chosen = '';
+var data, view = 'driver', me = '', week = 0, editing = '', chosen = '', pending = null, tab = 'cal', form = { date: '', time: '', who: '', count: '1', note: '' };
 try { me = localStorage.getItem('me') || ''; } catch (e) {}
 var app = document.getElementById('app'), msg = document.getElementById('msg'), nav = document.getElementById('nav');
 
@@ -88,9 +91,9 @@ function act(name, args) { editing = ''; call(name, args, function () { load(); 
 function iso(d) { return d.toISOString().slice(0, 10); }
 function days() {
   var d = new Date(data.today + 'T12:00:00Z');
-  d.setUTCDate(d.getUTCDate() - 1 + week * 7);
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7 + week * 7); // Monday
   var out = [];
-  for (var i = 0; i < 14; i++) { out.push(new Date(d)); d.setUTCDate(d.getUTCDate() + 1); }
+  for (var i = 0; i < 7; i++) { out.push(new Date(d)); d.setUTCDate(d.getUTCDate() + 1); }
   return out;
 }
 function driverName(id) { var d = data.drivers.filter(function (x) { return x.id === id; })[0]; return d ? d.name : ''; }
@@ -110,7 +113,7 @@ function hours(s) { return 'Finished ' + s.end.replace('T', ' ') + ' · paid ' +
 function render() {
   nav.textContent = ''; app.textContent = '';
   [['driver', 'Driver'], ['planner', 'Planner'], ['drivers', 'Drivers']].forEach(function (v) {
-    btn(nav, v[1], function () { view = v[0]; editing = ''; render(); }, view === v[0] ? 'on' : '');
+    btn(nav, v[1], function () { view = v[0]; editing = ''; pending = null; chosen = ''; render(); }, view === v[0] ? 'on' : '');
   });
   document.getElementById('who').textContent = view === 'driver' ? driverName(me) : '';
   document.body.className = view === 'planner' ? 'wide' : '';
@@ -122,6 +125,13 @@ function render() {
     if (!data.drivers.some(function (d) { return d.id === me && d.active === 'yes'; })) return;
   } else plannerForm(top);
   btn(top, 'Refresh', function () { load(); }, 'alt');
+  if (view === 'driver') {
+    var tabs = add(app, el('nav'));
+    [['cal', 'Calendar'], ['done', 'Shifts done']].forEach(function (t) {
+      btn(tabs, t[1], function () { tab = t[0]; render(); }, tab === t[0] ? 'on' : '');
+    });
+    if (tab === 'done') return doneView();
+  }
 
   var main = app;
   if (view === 'planner') {
@@ -133,7 +143,7 @@ function render() {
   [['open', 'Not filled'], ['sent', 'Waiting for confirm'], ['booked', 'Filled'], ['done', 'Completed']].forEach(function (x) { card(legend, x[0], '', x[1]); });
   var bar = add(main, el('div', 'bar'));
   btn(bar, '‹', function () { week--; render(); });
-  btn(bar, week ? 'Back to today' : '14 days', function () { week = 0; render(); });
+  btn(bar, week ? 'Go to current week' : 'This week', function () { week = 0; render(); });
   btn(bar, '›', function () { week++; render(); });
 
   days().forEach(function (d) {
@@ -189,19 +199,74 @@ function driverDay(cards, date) {
   } else btn(box, a ? 'Edit' : 'Set', function () { editing = date; render(); }, 'alt');
 }
 
+/** One row per week (Monday to Sunday) with the days worked. */
+function doneView() {
+  var weeks = {}, total = 0;
+  data.shifts.forEach(function (s) {
+    var date = s.start.slice(0, 10);
+    if (s.driverId !== me || !(s.status === 'completed' || (s.status === 'confirmed' && date < data.today))) return;
+    var d = new Date(date + 'T12:00:00Z'), i = (d.getUTCDay() + 6) % 7;
+    d.setUTCDate(d.getUTCDate() - i);
+    var w = weeks[iso(d)] || (weeks[iso(d)] = { days: [], count: 0, paid: 0, missing: 0 });
+    w.days[i] = true; w.count++; total++;
+    if (s.status === 'completed') w.paid += Number(s.paidHours); else w.missing++;
+  });
+  add(app, el('div', 'pad', 'Total shifts done: ' + total));
+  function short(d) { return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); }
+  Object.keys(weeks).sort().reverse().forEach(function (key) {
+    var w = weeks[key], from = new Date(key + 'T12:00:00Z'), to = new Date(key + 'T12:00:00Z');
+    to.setUTCDate(to.getUTCDate() + 6);
+    var row = add(app, el('div', 'pad week'));
+    add(row, el('strong', '', short(from) + ' - ' + short(to)));
+    var boxes = add(row, el('div'));
+    ['M', 'T', 'W', 'T', 'F', 'S', 'S'].forEach(function (letter, i) { add(boxes, el('span', 'box' + (w.days[i] ? ' worked' : ''), letter)); });
+    add(row, el('div', '', w.count + (w.count === 1 ? ' shift' : ' shifts') + ' · ' + w.paid + 'h paid'));
+    if (w.missing) add(row, el('div', 'small', w.missing + ' without a finish time'));
+  });
+}
+
 function plannerForm(top) {
-  var start = input(top, 'datetime-local');
-  var who = select(top, 'Open: first come, first served', '');
-  var count = input(top, 'number', '1'); count.min = '1'; count.max = '20'; count.style.width = '70px'; count.title = 'How many open shifts';
-  var note = input(top, 'text', '', 'Note, e.g. airport');
-  add(top, el('div', 'small', 'The number applies to open shifts only.'));
-  who.onchange = function () { count.disabled = !!who.value; };
-  btn(top, 'Add shift', function () { act('addShift', [start.value, note.value, who.value, count.value]); });
+  var row = add(top, el('div'));
+  var date = input(row, 'date', form.date || data.today);
+  var time = input(row, 'time', form.time);
+  var go = btn(row, '+ Add shift', submit, 'go');
+  var more = add(top, el('div'));
+  var who = select(more, 'Open: first come, first served', form.who);
+  var count = input(more, 'number', form.count); count.min = '1'; count.max = '20'; count.style.width = '70px'; count.title = 'How many open shifts';
+  var note = input(more, 'text', form.note, 'Note, e.g. airport');
+  count.disabled = !!who.value;
+  function keep() { form = { date: date.value, time: time.value, who: who.value, count: count.value, note: note.value }; count.disabled = !!who.value; }
+  [date, time, who, count, note].forEach(function (f) {
+    f.oninput = f.onchange = keep;
+    f.onkeydown = function (e) { if (e.key === 'Enter') submit(); };
+  });
+  function submit() {
+    keep();
+    if (!form.date || !form.time) { say('Pick a date and a time.'); (form.date ? time : date).focus(); return; }
+    go.disabled = true;
+    call('addShift', [form.date + 'T' + form.time, form.note, form.who, form.count], function () {
+      load('Added: ' + form.date + ' ' + form.time);
+    });
+  }
+}
+
+/** Driver dropped on a day: only the start time is needed. */
+function quickAdd(cards) {
+  var p = pending, q = add(cards, el('div', 'card sent quick', driverName(p.id) + ' at '));
+  var time = input(q, 'time', form.time);
+  function save() {
+    if (!time.value) { say('Enter the start time.'); time.focus(); return; }
+    form.time = time.value; pending = null;
+    call('addShift', [p.date + 'T' + time.value, '', p.id, 1], function () { load('Added: ' + driverName(p.id) + ', ' + p.date + ' ' + form.time); });
+  }
+  time.onkeydown = function (e) { if (e.key === 'Enter') save(); };
+  btn(q, 'Add', save, 'go');
+  btn(q, 'Cancel', function () { pending = null; render(); }, 'alt');
 }
 
 function chips(box) {
   add(box, el('strong', '', 'Drivers'));
-  add(box, el('div', 'small', 'Drag onto a red slot, or tap name, then slot.'));
+  add(box, el('div', 'small', 'Drag onto a day or a red slot. Or tap a name, then a day or slot.'));
   data.drivers.filter(function (d) { return d.active === 'yes'; }).forEach(function (d) {
     var c = add(box, el('div', 'chip' + (chosen === d.id ? ' on' : ''), d.name));
     c.draggable = true;
@@ -214,7 +279,7 @@ function dropTarget(c, shiftId) {
   c.ondragover = function (e) { e.preventDefault(); c.classList.add('over'); };
   c.ondragleave = function () { c.classList.remove('over'); };
   c.ondrop = function (e) {
-    e.preventDefault(); c.classList.remove('over');
+    e.preventDefault(); e.stopPropagation(); c.classList.remove('over');
     var id = e.dataTransfer.getData('text');
     if (driverName(id)) put(id);
   };
@@ -222,6 +287,25 @@ function dropTarget(c, shiftId) {
 }
 
 function plannerDay(cards, date) {
+  var plus = btn(cards, '+', function () {
+    form.date = date; render(); window.scrollTo(0, 0);
+    app.querySelector('input[type=time]').focus();
+  }, 'alt');
+  plus.title = 'Add a shift on this day';
+  function ask(id) {
+    pending = { id: id, date: date }; chosen = ''; render();
+    var t = app.querySelector('.quick input'); if (t) t.focus();
+  }
+  if (chosen) { plus.textContent = '+ ' + driverName(chosen); plus.onclick = function () { ask(chosen); }; }
+  var row = cards.parentNode;
+  row.ondragover = function (e) { e.preventDefault(); row.classList.add('over'); };
+  row.ondragleave = function () { row.classList.remove('over'); };
+  row.ondrop = function (e) {
+    e.preventDefault(); row.classList.remove('over');
+    var id = e.dataTransfer.getData('text');
+    if (driverName(id)) ask(id);
+  };
+  if (pending && pending.date === date) quickAdd(cards);
   var list = shiftsOn(date);
   list.forEach(function (s) {
     var cls = { open: 'open', sent: 'sent', confirmed: 'booked', completed: 'done', cancelled: 'gone' }[s.status];
@@ -236,8 +320,7 @@ function plannerDay(cards, date) {
   var free = data.drivers.filter(function (d) { var a = availOf(d.id, date); return d.active === 'yes' && a && a.state === 'yes'; })
     .map(function (d) { var a = availOf(d.id, date); return d.name + (a.notBefore ? ' (from ' + a.notBefore + ')' : ''); });
   if (free.length) add(cards, el('div', 'small', 'Available: ' + free.join(', ')));
-  if (!list.length && !free.length) add(cards, el('div', 'small', 'No shifts'));
-}
+  }
 
 function driversView() {
   var top = add(app, el('div', 'pad'));
