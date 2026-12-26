@@ -25,6 +25,20 @@
   addShift(day(2) + 'T18:30', 'Night trunk', '', 1);
   setAvailability(ids[1], day(1), 'yes', '');
 
+  // Made-up history: four weeks plus the days already gone this week
+  var back = (new Date().getDay() + 6) % 7 + 28;
+  for (var n = back; n >= 2; n--) {
+    var weekday = new Date(Date.now() - n * 86400000).getDay();
+    if (weekday === 0 || weekday === 6) continue;
+    ids.forEach(function (id, i) {
+      if ((n + i) % 5 === 0) return; // not everyone works every day
+      addShift(day(-n) + 'T06:00', 'Airport run', '', 1);
+      var shift = getData().shifts.slice(-1)[0];
+      bookShift(shift.id, id);
+      finishShift(shift.id, id, day(-n) + (n % 3 ? 'T18:00' : 'T19:30'), '11');
+    });
+  }
+
   function runner(ok, fail) {
     return new Proxy({}, { get: function (_, name) {
       if (name === 'withSuccessHandler') return function (f) { return runner(f, fail); };
