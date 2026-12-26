@@ -30,10 +30,27 @@
   .gone{color:#999;background:#f6f6f6;text-decoration:line-through}
   .time{color:#777;font-weight:600;margin-right:8px}
   .small{color:#666;font-size:13px;margin-top:4px}
-  .chips{position:sticky;top:0;background:#fff;z-index:1;padding:8px 12px;border-bottom:2px solid #10233f;max-height:30vh;overflow:auto}
-  .chip{display:inline-block;padding:8px 12px;margin:3px;border-radius:20px;background:#e8edf5;border:2px solid #6d86aa;cursor:grab;user-select:none}
+  body.wide{max-width:1100px}
+  .split{display:flex;align-items:flex-start}
+  .cal{flex:1;min-width:0}
+  .side{width:150px;flex:none;position:sticky;top:0;max-height:100vh;overflow:auto;border-left:2px solid #10233f;padding:6px}
+  .chip{display:block;padding:7px 8px;margin:4px 0;border-radius:6px;background:#e8edf5;border:1px solid #6d86aa;cursor:grab;user-select:none;font-size:14px}
   .chip.on{background:#10233f;color:#fff}
-  .open.over{outline:3px dashed #2e7d32}
+  @media(max-width:500px){.side{width:96px}}
+  .day{padding:4px;font-size:14px}
+  .date{width:46px;font-size:12px}
+  .date b{font-size:18px}
+  .cards{display:flex;flex-wrap:wrap;gap:4px;align-content:flex-start}
+  .cards .card{margin:0;padding:5px 8px;border-radius:6px}
+  .cards .small{width:100%;margin:0}
+  .cards button,.cards input{font-size:13px;padding:4px 8px}
+  .card.open{background:#fbd5d5;border:2px solid #c62828}
+  .card.sent{background:#ffe9a8;border:2px solid #c99700}
+  .card.booked{background:#cfead0;border:2px solid #2e7d32}
+  .card.done{background:#dde3ea;border:2px solid #8392a5}
+  .open.over{outline:3px dashed #10233f}
+  .legend{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;font-size:12px}
+  .legend .card{padding:2px 8px;border-radius:4px;margin:0}
   #msg{position:sticky;top:0;z-index:2;background:#fff3cd;padding:10px;display:none}
 </style>
 </head>
@@ -71,9 +88,9 @@ function act(name, args) { editing = ''; call(name, args, function () { load(); 
 function iso(d) { return d.toISOString().slice(0, 10); }
 function days() {
   var d = new Date(data.today + 'T12:00:00Z');
-  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7 + week * 7);
+  d.setUTCDate(d.getUTCDate() - 1 + week * 7);
   var out = [];
-  for (var i = 0; i < 7; i++) { out.push(new Date(d)); d.setUTCDate(d.getUTCDate() + 1); }
+  for (var i = 0; i < 14; i++) { out.push(new Date(d)); d.setUTCDate(d.getUTCDate() + 1); }
   return out;
 }
 function driverName(id) { var d = data.drivers.filter(function (x) { return x.id === id; })[0]; return d ? d.name : ''; }
@@ -96,22 +113,31 @@ function render() {
     btn(nav, v[1], function () { view = v[0]; editing = ''; render(); }, view === v[0] ? 'on' : '');
   });
   document.getElementById('who').textContent = view === 'driver' ? driverName(me) : '';
+  document.body.className = view === 'planner' ? 'wide' : '';
   if (view === 'drivers') return driversView();
   var top = add(app, el('div', 'pad'));
   if (view === 'driver') {
     var pick = select(top, 'Who are you?', me);
     pick.onchange = function () { me = pick.value; try { localStorage.setItem('me', me); } catch (e) {} render(); };
     if (!data.drivers.some(function (d) { return d.id === me && d.active === 'yes'; })) return;
-  } else { plannerForm(top); chips(); }
+  } else plannerForm(top);
   btn(top, 'Refresh', function () { load(); }, 'alt');
 
-  var bar = add(app, el('div', 'bar'));
+  var main = app;
+  if (view === 'planner') {
+    var split = add(app, el('div', 'split'));
+    main = add(split, el('div', 'cal'));
+    chips(add(split, el('div', 'side')));
+  }
+  var legend = add(main, el('div', 'legend'));
+  [['open', 'Not filled'], ['sent', 'Waiting for confirm'], ['booked', 'Filled'], ['done', 'Completed']].forEach(function (x) { card(legend, x[0], '', x[1]); });
+  var bar = add(main, el('div', 'bar'));
   btn(bar, '‹', function () { week--; render(); });
-  btn(bar, week ? 'Go to current week' : 'This week', function () { week = 0; render(); });
+  btn(bar, week ? 'Back to today' : '14 days', function () { week = 0; render(); });
   btn(bar, '›', function () { week++; render(); });
 
   days().forEach(function (d) {
-    var date = iso(d), row = add(app, el('div', 'day' + (date === data.today ? ' today' : '')));
+    var date = iso(d), row = add(main, el('div', 'day' + (date === data.today ? ' today' : '')));
     var left = add(row, el('div', 'date', d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })));
     add(left, el('b', '', String(d.getUTCDate())));
     add(left, el('span', '', d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })));
@@ -131,7 +157,7 @@ function driverDay(cards, date) {
     }
     if (s.driverId !== me || s.status === 'cancelled') return;
     booked = true;
-    var c = card(cards, 'shift', time, (s.status === 'sent' ? 'Please confirm' : s.status === 'confirmed' ? 'Booked' : 'Completed') + (s.note ? ' · ' + s.note : ''));
+    var c = card(cards, s.status === 'sent' ? 'sent' : s.status === 'confirmed' ? 'booked' : 'done', time, (s.status === 'sent' ? 'Please confirm' : s.status === 'confirmed' ? 'Booked' : 'Completed') + (s.note ? ' · ' + s.note : ''));
     var f = add(c, el('div'));
     if (s.status === 'sent') {
       btn(f, 'Confirm', function () { act('respond', [s.id, me, true]); }, 'go');
@@ -173,11 +199,11 @@ function plannerForm(top) {
   btn(top, 'Add shift', function () { act('addShift', [start.value, note.value, who.value, count.value]); });
 }
 
-function chips() {
-  var box = add(app, el('div', 'chips'));
-  add(box, el('div', 'small', 'Drag a name onto an open slot, or tap a name and then the slot.'));
+function chips(box) {
+  add(box, el('strong', '', 'Drivers'));
+  add(box, el('div', 'small', 'Drag onto a red slot, or tap name, then slot.'));
   data.drivers.filter(function (d) { return d.active === 'yes'; }).forEach(function (d) {
-    var c = add(box, el('span', 'chip' + (chosen === d.id ? ' on' : ''), d.name));
+    var c = add(box, el('div', 'chip' + (chosen === d.id ? ' on' : ''), d.name));
     c.draggable = true;
     c.ondragstart = function (e) { e.dataTransfer.setData('text', d.id); };
     c.onclick = function () { chosen = chosen === d.id ? '' : d.id; render(); };
@@ -192,24 +218,25 @@ function dropTarget(c, shiftId) {
     var id = e.dataTransfer.getData('text');
     if (driverName(id)) put(id);
   };
-  if (chosen) btn(c, 'Put ' + driverName(chosen) + ' here', function () { put(chosen); }, 'go');
+  if (chosen) btn(c, 'Put here', function () { put(chosen); }, 'go');
 }
 
 function plannerDay(cards, date) {
   var list = shiftsOn(date);
   list.forEach(function (s) {
-    var label = s.status === 'open' ? 'OPEN, waiting for a driver' : driverName(s.driverId) + ' · ' + s.status;
-    var cls = s.status === 'open' ? 'open' : s.status === 'cancelled' ? 'gone' : 'shift';
-    var c = card(cards, cls, s.start.slice(11), (s.status === 'cancelled' ? (driverName(s.driverId) || 'Open shift') + ' · cancelled' : label) + (s.note ? ' · ' + s.note : '') + ' ');
-    if (s.end) add(c, el('div', 'small', hours(s)));
+    var cls = { open: 'open', sent: 'sent', confirmed: 'booked', completed: 'done', cancelled: 'gone' }[s.status];
+    var who = driverName(s.driverId) || (s.status === 'open' ? 'NOT FILLED' : 'Open shift');
+    var c = card(cards, cls, s.start.slice(11), who + (s.note ? ' · ' + s.note : '') + ' ');
+    if (s.end) c.title = hours(s);
     if (s.status === 'open') dropTarget(c, s.id);
-    if (s.status === 'sent' || s.status === 'confirmed') btn(c, 'Remove driver', function () { act('unassign', [s.id]); });
-    if (s.status !== 'cancelled' && s.status !== 'completed') btn(c, 'Delete shift', function () { if (confirm('Delete this shift?')) act('cancelShift', [s.id]); }, 'alt');
+    if (s.status === 'sent' || s.status === 'confirmed') btn(c, 'Remove', function () { act('unassign', [s.id]); });
+    if (s.status !== 'cancelled' && s.status !== 'completed') btn(c, '✕', function () { if (confirm('Delete this shift?')) act('cancelShift', [s.id]); }, 'alt').title = 'Delete shift';
+    if (s.end) add(c, el('div', 'small', 'paid ' + s.paidHours + 'h, extra ' + s.extraHours + 'h, rest ' + s.restHours + 'h'));
   });
   var free = data.drivers.filter(function (d) { var a = availOf(d.id, date); return d.active === 'yes' && a && a.state === 'yes'; })
     .map(function (d) { var a = availOf(d.id, date); return d.name + (a.notBefore ? ' (from ' + a.notBefore + ')' : ''); });
   if (free.length) add(cards, el('div', 'small', 'Available: ' + free.join(', ')));
-  if (!list.length && !free.length) card(cards, 'none', '', 'No shifts');
+  if (!list.length && !free.length) add(cards, el('div', 'small', 'No shifts'));
 }
 
 function driversView() {
